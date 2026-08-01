@@ -1,7 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net6.0</TargetFramework>
+    <TargetFramework>net8.0</TargetFramework>
     <AzureFunctionsVersion>v4</AzureFunctionsVersion>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>MicroflowApi</RootNamespace>
     <Configurations>DEBUG;DEBUG_NO_FLOWCONTROL;DEBUG_NO_FLOWCONTROL_SCALEGROUPS;DEBUG_NO_FLOWCONTROL_SCALEGROUPS_STEPCOUNT;DEBUG_NO_FLOWCONTROL_STEPCOUNT;DEBUG_NO_SCALEGROUPS;DEBUG_NO_SCALEGROUPS_STEPCOUNT;DEBUG_NO_STEPCOUNT;DEBUG_NO_UPSERT;DEBUG_NO_UPSERT_FLOWCONTROL;DEBUG_NO_UPSERT_FLOWCONTROL_SCALEGROUPS;DEBUG_NO_UPSERT_FLOWCONTROL_SCALEGROUPS_STEPCOUNT;DEBUG_NO_UPSERT_FLOWCONTROL_STEPCOUNT;DEBUG_NO_UPSERT_SCALEGROUPS;DEBUG_NO_UPSERT_SCALEGROUPS_STEPCOUNT;DEBUG_NO_UPSERT_STEPCOUNT;RELEASE;RELEASE_NO_FLOWCONTROL;RELEASE_NO_FLOWCONTROL_SCALEGROUPS;RELEASE_NO_FLOWCONTROL_SCALEGROUPS_STEPCOUNT;RELEASE_NO_FLOWCONTROL_STEPCOUNT;RELEASE_NO_SCALEGROUPS;RELEASE_NO_SCALEGROUPS_STEPCOUNT;RELEASE_NO_STEPCOUNT;RELEASE_NO_UPSERT;RELEASE_NO_UPSERT_FLOWCONTROL;RELEASE_NO_UPSERT_FLOWCONTROL_SCALEGROUPS;RELEASE_NO_UPSERT_FLOWCONTROL_SCALEGROUPS_STEPCOUNT;RELEASE_NO_UPSERT_FLOWCONTROL_STEPCOUNT;RELEASE_NO_UPSERT_SCALEGROUPS;RELEASE_NO_UPSERT_SCALEGROUPS_STEPCOUNT;RELEASE_NO_UPSERT_STEPCOUNT</Configurations>
   </PropertyGroup>
 	<PropertyGroup Condition="'$(Configuration)|$(Platform)'=='DEBUG_NO_FLOWCONTROL|AnyCPU'">
@@ -116,9 +118,12 @@
 		<Optimize>True</Optimize>
 	</PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Microsoft.Azure.WebJobs.Extensions.DurableTask" Version="2.13.2" />
-    <PackageReference Include="Microsoft.Azure.WebJobs.Extensions.OpenApi" Version="1.5.1" />
-    <PackageReference Include="Microsoft.NET.Sdk.Functions" Version="4.3.0" />
+    <PackageReference Include="Microsoft.Azure.Functions.Worker" Version="1.22.0" />
+    <PackageReference Include="Microsoft.Azure.Functions.Worker.Sdk" Version="1.17.4" />
+    <PackageReference Include="Microsoft.Azure.Functions.Worker.Extensions.DurableTask" Version="1.5.0" />
+    <PackageReference Include="Microsoft.Azure.Functions.Worker.Extensions.Http" Version="3.2.0" />
+    <PackageReference Include="Microsoft.Azure.Functions.Worker.Extensions.Http.AspNetCore" Version="1.3.2" />
+    <PackageReference Include="Microsoft.Azure.Functions.Worker.Extensions.OpenApi" Version="1.5.1" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\MicroflowModels\MicroflowModels.csproj" />

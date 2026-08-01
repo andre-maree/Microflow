@@ -1,4 +1,4 @@
-﻿namespace Microflow.Models
+namespace Microflow.Models
 {
     #region POCOs
 

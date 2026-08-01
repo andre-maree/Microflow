@@ -2,8 +2,8 @@ using System;
 using System.Threading.Tasks;
 using MicroflowModels;
 using MicroflowModels.Helpers;
-using Microsoft.Azure.WebJobs;
-using Microsoft.Azure.WebJobs.Extensions.DurableTask;
+using Microsoft.Azure.Functions.Worker;
+using Microsoft.DurableTask;
 using Microsoft.Extensions.Logging;
 using static MicroflowModels.Constants;
 
@@ -14,17 +14,17 @@ namespace Microflow.FlowControl
         /// <summary>
         /// Get the current step table config
         /// </summary>
-        [FunctionName(CallNames.GetStepInternal)]
+        [Function(CallNames.GetStepInternal)]
         public static async Task<IHttpCallWithRetries> GetStep([ActivityTrigger] MicroflowRun workflowRun) => await workflowRun.GetStep();
 
         /// <summary>
         /// Recursive step and sub-step execution
         /// </summary>
-        [Deterministic]
-        [FunctionName(CallNames.ExecuteStep)]
-        public static async Task ExecuteStep([OrchestrationTrigger] IDurableOrchestrationContext context,
-                                             ILogger inLog)
+        [Function(CallNames.ExecuteStep)]
+        public static async Task ExecuteStep([OrchestrationTrigger] TaskOrchestrationContext context)
         {
+            ILogger inLog = context.CreateReplaySafeLogger(nameof(ExecuteStep));
+
             MicroflowRun workflowRun = context.GetInput<MicroflowRun>();
             MicroflowContext microflowContext = null;
 

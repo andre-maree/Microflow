@@ -1,10 +1,11 @@
 using System;
 using System.Threading.Tasks;
-using Microsoft.Azure.WebJobs;
-using Microsoft.Azure.WebJobs.Extensions.Http;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
-using System.Net.Http;
-using Microsoft.Azure.WebJobs.Extensions.DurableTask;
+using Microsoft.Azure.Functions.Worker;
+using Microsoft.DurableTask;
+using Microsoft.DurableTask.Client;
 using Microflow.Helpers;
 using MicroflowModels;
 using Azure;
@@ -23,10 +24,10 @@ namespace Microflow.FlowControl
         /// This is the entry point, workflow payload is in the http body
         /// </summary>
         /// <param name="instanceId">If an instanceId is passed in, it will run as a singleton, else it will run concurrently with each with a new instanceId</param>
-        [FunctionName(CallNames.MicroflowStart)]
-        public static async Task<HttpResponseMessage> MicroflowStart([HttpTrigger(AuthorizationLevel.Anonymous, "get", "post", Route = MicroflowPath + "/Start/{workflowName}/{instanceId?}")]
-                                                                HttpRequestMessage req,
-                                                                [DurableClient] IDurableOrchestrationClient client,
+        [Function(CallNames.MicroflowStart)]
+        public static async Task<IActionResult> MicroflowStart([HttpTrigger(AuthorizationLevel.Anonymous, "get", "post", Route = MicroflowPath + "/Start/{workflowName}/{instanceId?}")]
+                                                                HttpRequest req,
+                                                                [DurableClient] DurableTaskClient client,
                                                                 string instanceId, string workflowName)
         {
             return await client.StartWorkflow(req, instanceId, workflowName);
@@ -36,12 +37,10 @@ namespace Microflow.FlowControl
         /// This is called from Microflow_HttpStart, it does the looping and calls the ExecuteStep sub orchestration passing in the top step
         /// </summary>
         /// <returns></returns>
-        [Deterministic]
-        [FunctionName(CallNames.MicroflowStartOrchestration)]
-        public static async Task MicroflowStartOrchestration([OrchestrationTrigger] IDurableOrchestrationContext context,
-                                       ILogger inLog)
+        [Function(CallNames.MicroflowStartOrchestration)]
+        public static async Task MicroflowStartOrchestration([OrchestrationTrigger] TaskOrchestrationContext context)
         {
-            ILogger log = context.CreateReplaySafeLogger(inLog);
+            ILogger log = context.CreateReplaySafeLogger(nameof(MicroflowStartFunctions));
 
             // read workflowRun payload
             MicroflowRun workflowRun = context.GetInput<MicroflowRun>();

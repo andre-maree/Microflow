@@ -1,26 +1,33 @@
-﻿using Azure;
+using Azure;
 using MicroflowModels;
-using Microsoft.Azure.WebJobs.Extensions.DurableTask;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.DurableTask;
+using Microsoft.DurableTask.Client;
 using System;
 using System.Collections.Specialized;
 using static MicroflowModels.Constants;
 using System.Net.Http;
-using System.Net;
+using System.IO;
 using System.Threading.Tasks;
 
 namespace Microflow.Helpers
 {
     public static class MicroflowStartupHelper
     {
-        public static async Task<HttpResponseMessage> StartWorkflow(this IDurableOrchestrationClient client, HttpRequestMessage req, string instanceId, string workflowNameVersion)
+        public static async Task<IActionResult> StartWorkflow(this DurableTaskClient client, HttpRequest req, string instanceId, string workflowNameVersion)
         {
             try
             {
                 MicroflowRun workflowRun = MicroflowWorkflowHelper.CreateMicroflowRun(req, ref instanceId, workflowNameVersion);
 
-                if (req.Method == HttpMethod.Post)
+                if (HttpMethods.IsPost(req.Method))
                 {
-                    string content = await req.Content.ReadAsStringAsync();
+                    string content;
+                    using (StreamReader reader = new(req.Body))
+                    {
+                        content = await reader.ReadToEndAsync();
+                    }
 
                     if(!string.IsNullOrEmpty(content))
                     {
@@ -29,40 +36,29 @@ namespace Microflow.Helpers
                             Content = content
                         };
                     }
-
-                    //workflowRun.RunObject.MicroflowStepResponseData.Content = content;
                 }
 
                 // start
-                await client.StartNewAsync(CallNames.MicroflowStartOrchestration, instanceId, workflowRun);
+                await client.ScheduleNewOrchestrationInstanceAsync(
+                    CallNames.MicroflowStartOrchestration,
+                    workflowRun,
+                    new StartOrchestrationOptions(instanceId));
 
-                HttpResponseMessage response = client.CreateCheckStatusResponse(req, instanceId);
-
-                if (response.StatusCode == HttpStatusCode.OK)
-                {
-                    response.Content = new StringContent(instanceId);
-                }
-
-                return response;
-
+                return new OkObjectResult(instanceId);
             }
             catch (RequestFailedException ex)
             {
-                HttpResponseMessage resp = new(HttpStatusCode.InternalServerError)
+                return new ObjectResult(ex.Message + " - workflow in error state, call 'UpsertWorkflow' at least once before running a workflow.")
                 {
-                    Content = new StringContent(ex.Message + " - workflow in error state, call 'UpsertWorkflow' at least once before running a workflow.")
+                    StatusCode = 500
                 };
-
-                return resp;
             }
             catch (Exception e)
             {
-                HttpResponseMessage resp = new(HttpStatusCode.InternalServerError)
+                return new ObjectResult(e.Message)
                 {
-                    Content = new StringContent(e.Message)
+                    StatusCode = 500
                 };
-
-                return resp;
             }
         }
 

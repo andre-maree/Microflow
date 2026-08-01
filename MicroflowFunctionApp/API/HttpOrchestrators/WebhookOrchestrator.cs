@@ -1,9 +1,10 @@
-﻿using System;
+using System;
 using System.Threading.Tasks;
 using Microflow.MicroflowTableModels;
 using MicroflowModels;
-using Microsoft.Azure.WebJobs;
-using Microsoft.Azure.WebJobs.Extensions.DurableTask;
+using Microsoft.Azure.Functions.Worker;
+using Microsoft.DurableTask;
+using Microsoft.DurableTask.Entities;
 using Microsoft.Extensions.Logging;
 using static MicroflowModels.Constants;
 
@@ -14,12 +15,10 @@ namespace Microflow.HttpOrchestrators
         /// <summary>
         /// Does the call out and then waits for the webhook
         /// </summary>
-        [Deterministic]
-        [FunctionName(CallNames.WebhookOrchestrator)]
-        public static async Task<MicroflowHttpResponse> WebhookOrchestrator([OrchestrationTrigger] IDurableOrchestrationContext context,
-                                                                             ILogger inLog)
+        [Function(CallNames.WebhookOrchestrator)]
+        public static async Task<MicroflowHttpResponse> WebhookOrchestrator([OrchestrationTrigger] TaskOrchestrationContext context)
         {
-            ILogger log = context.CreateReplaySafeLogger(inLog);
+            ILogger log = context.CreateReplaySafeLogger(nameof(MicroflowHttpCallWithWebhook));
 
             HttpCall httpCall = context.GetInput<HttpCall>();
 
@@ -28,7 +27,7 @@ namespace Microflow.HttpOrchestrators
             //////////////////////////////////////
             bool doneAdd = false;
             bool doneSubtract = false;
-            EntityId countId = new(MicroflowEntities.StepCount, httpCall.PartitionKey + httpCall.RowKey);
+            EntityInstanceId countId = new(MicroflowEntities.StepCount, httpCall.PartitionKey + httpCall.RowKey);
             //////////////////////////////////////
 #endif
             #endregion
@@ -39,7 +38,7 @@ namespace Microflow.HttpOrchestrators
 #if DEBUG || RELEASE || !DEBUG_NO_FLOWCONTROL_SCALEGROUPS_STEPCOUNT && !DEBUG_NO_FLOWCONTROL_STEPCOUNT && !DEBUG_NO_SCALEGROUPS_STEPCOUNT && !DEBUG_NO_STEPCOUNT && !DEBUG_NO_UPSERT_FLOWCONTROL_SCALEGROUPS_STEPCOUNT && !DEBUG_NO_UPSERT_FLOWCONTROL_STEPCOUNT && !DEBUG_NO_UPSERT_SCALEGROUPS_STEPCOUNT && !DEBUG_NO_UPSERT_STEPCOUNT && !RELEASE_NO_FLOWCONTROL_SCALEGROUPS_STEPCOUNT && !RELEASE_NO_FLOWCONTROL_STEPCOUNT && !RELEASE_NO_SCALEGROUPS_STEPCOUNT && !RELEASE_NO_STEPCOUNT && !RELEASE_NO_UPSERT_FLOWCONTROL_SCALEGROUPS_STEPCOUNT && !RELEASE_NO_UPSERT_FLOWCONTROL_STEPCOUNT && !RELEASE_NO_UPSERT_SCALEGROUPS_STEPCOUNT && !RELEASE_NO_UPSERT_STEPCOUNT
                 ////////////////////////////////////////////////
                 // set the per step in-progress count to count+1
-                context.SignalEntity(countId, MicroflowEntityKeys.Add);
+                await context.Entities.SignalEntityAsync(countId, MicroflowEntityKeys.Add);
                 doneAdd = true;
                 ////////////////////////////////////////////////
 #endif
@@ -76,7 +75,7 @@ namespace Microflow.HttpOrchestrators
 #if DEBUG || RELEASE || !DEBUG_NO_FLOWCONTROL_SCALEGROUPS_STEPCOUNT && !DEBUG_NO_FLOWCONTROL_STEPCOUNT && !DEBUG_NO_SCALEGROUPS_STEPCOUNT && !DEBUG_NO_STEPCOUNT && !DEBUG_NO_UPSERT_FLOWCONTROL_SCALEGROUPS_STEPCOUNT && !DEBUG_NO_UPSERT_FLOWCONTROL_STEPCOUNT && !DEBUG_NO_UPSERT_SCALEGROUPS_STEPCOUNT && !DEBUG_NO_UPSERT_STEPCOUNT && !RELEASE_NO_FLOWCONTROL_SCALEGROUPS_STEPCOUNT && !RELEASE_NO_FLOWCONTROL_STEPCOUNT && !RELEASE_NO_SCALEGROUPS_STEPCOUNT && !RELEASE_NO_STEPCOUNT && !RELEASE_NO_UPSERT_FLOWCONTROL_SCALEGROUPS_STEPCOUNT && !RELEASE_NO_UPSERT_FLOWCONTROL_STEPCOUNT && !RELEASE_NO_UPSERT_SCALEGROUPS_STEPCOUNT && !RELEASE_NO_UPSERT_STEPCOUNT
                 ////////////////////////////////////////////////
                 // set the per step in-progress count to count-1
-                context.SignalEntity(countId, MicroflowEntityKeys.Subtract);
+                await context.Entities.SignalEntityAsync(countId, MicroflowEntityKeys.Subtract);
                 doneSubtract = true;
                 ////////////////////////////////////////////////
 #endif
@@ -130,7 +129,7 @@ namespace Microflow.HttpOrchestrators
                 if (doneAdd && !doneSubtract)
                 {
                     // set the per step in-progress count to count-1
-                    context.SignalEntity(countId, MicroflowEntityKeys.Subtract);
+                    await context.Entities.SignalEntityAsync(countId, MicroflowEntityKeys.Subtract);
                 }
             }
             ////////////////////////////////////////////////
@@ -141,8 +140,7 @@ namespace Microflow.HttpOrchestrators
         /// <summary>
         /// Log the start of the webhook
         /// </summary>
-        [Deterministic]
-        private static async Task LogWebhookCreate(IDurableOrchestrationContext context, string partitionKey, string rowKey, string runId)
+        private static async Task LogWebhookCreate(TaskOrchestrationContext context, string partitionKey, string rowKey, string runId)
         {
             await context.CallActivityAsync(
                 CallNames.LogWebhook,
@@ -157,8 +155,7 @@ namespace Microflow.HttpOrchestrators
         /// <summary>
         /// Log the webhook action
         /// </summary>
-        [Deterministic]
-        private static async Task LogWebhookAction(IDurableOrchestrationContext context, string partitionKey, string rowKey, string action)
+        private static async Task LogWebhookAction(TaskOrchestrationContext context, string partitionKey, string rowKey, string action)
         {
             await context.CallActivityAsync(
                 CallNames.LogWebhook,

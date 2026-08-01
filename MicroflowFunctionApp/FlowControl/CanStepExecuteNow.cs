@@ -2,8 +2,9 @@ using System;
 using System.Threading.Tasks;
 using Microflow.Models;
 using MicroflowModels;
-using Microsoft.Azure.WebJobs;
-using Microsoft.Azure.WebJobs.Extensions.DurableTask;
+using Microsoft.Azure.Functions.Worker;
+using Microsoft.DurableTask;
+using Microsoft.DurableTask.Entities;
 using static MicroflowModels.Constants;
 
 namespace Microflow.FlowControl
@@ -14,21 +15,20 @@ namespace Microflow.FlowControl
         /// Calculate if a step is ready to execute by locking and counting the completed parents
         /// </summary>
         /// <returns>Bool to indicate if this step request can be executed or not</returns>
-        [Deterministic]
-        [FunctionName(CallNames.CanExecuteNow)]
-        public static async Task<CanExecuteResult> CanExecuteNow([OrchestrationTrigger] IDurableOrchestrationContext context)
+        [Function(CallNames.CanExecuteNow)]
+        public static async Task<CanExecuteResult> CanExecuteNow([OrchestrationTrigger] TaskOrchestrationContext context)
         {
             CanExecuteNowObject canExecuteNowObject = context.GetInput<CanExecuteNowObject>();
             try
             {
-                EntityId countId = new(MicroflowEntities.CanExecuteNowCount,
+                EntityInstanceId countId = new(MicroflowEntities.CanExecuteNowCount,
                                                 canExecuteNowObject.RunId + canExecuteNowObject.StepNumber);
 
                 CanExecuteResult canExecuteResult = null;
 
-                using (await context.LockAsync(countId))
+                await using (await context.Entities.LockEntitiesAsync(countId))
                 {
-                    int parentCompletedCount = await context.CallEntityAsync<int>(countId, MicroflowEntityKeys.Read);
+                    int parentCompletedCount = await context.Entities.CallEntityAsync<int>(countId, MicroflowEntityKeys.Read);
 
                     if (parentCompletedCount + 1 >= canExecuteNowObject.ParentCount)
                     {
@@ -43,7 +43,7 @@ namespace Microflow.FlowControl
                     }
                     else
                     {
-                        await context.CallEntityAsync<int>(countId, MicroflowEntityKeys.Add);
+                        await context.Entities.CallEntityAsync<int>(countId, MicroflowEntityKeys.Add);
 
                         canExecuteResult = new CanExecuteResult()
                         {
@@ -55,7 +55,7 @@ namespace Microflow.FlowControl
 
                 if(canExecuteResult.CanExecute)
                 {
-                    context.SignalEntity(countId, MicroflowEntityKeys.Delete);
+                    await context.Entities.SignalEntityAsync(countId, MicroflowEntityKeys.Delete);
                 }
 
                 return canExecuteResult;
@@ -81,25 +81,27 @@ namespace Microflow.FlowControl
         /// <summary>
         /// Durable entity to keep a count for each run and each step in the run
         /// </summary>
-        [Deterministic]
-        [FunctionName(MicroflowEntities.CanExecuteNowCount)]
-        public static void CanExecuteNowCounter([EntityTrigger] IDurableEntityContext ctx)
-        {
-            switch (ctx.OperationName)
+        [Function(MicroflowEntities.CanExecuteNowCount)]
+        public static Task CanExecuteNowCounter([EntityTrigger] TaskEntityDispatcher dispatcher)
+            => dispatcher.DispatchAsync(operation =>
             {
-                case MicroflowEntityKeys.Add:
-                    ctx.SetState(ctx.GetState<int>() + 1);
-                    break;
-                //case "reset":
-                //    ctx.SetState(0);
-                //    break;
-                case MicroflowEntityKeys.Read:
-                    ctx.Return(ctx.GetState<int>());
-                    break;
-                case MicroflowEntityKeys.Delete:
-                    ctx.DeleteState();
-                    break;
-            }
-        }
+                int current = operation.State.GetState(typeof(int)) is int i ? i : 0;
+                object result = null;
+
+                switch (operation.Name)
+                {
+                    case MicroflowEntityKeys.Add:
+                        operation.State.SetState(current + 1);
+                        break;
+                    case MicroflowEntityKeys.Read:
+                        result = current;
+                        break;
+                    case MicroflowEntityKeys.Delete:
+                        operation.State.SetState(null);
+                        break;
+                }
+
+                return new ValueTask<object>(result);
+            });
     }
 }

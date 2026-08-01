@@ -1,10 +1,12 @@
-﻿using Microflow.Helpers;
+using Microflow.Helpers;
+using Microflow.HttpOrchestrators;
 using Microflow.MicroflowTableModels;
 using Microflow.Models;
 using MicroflowModels;
 using MicroflowModels.Helpers;
-using Microsoft.Azure.WebJobs;
-using Microsoft.Azure.WebJobs.Extensions.DurableTask;
+using Microsoft.Azure.Functions.Worker;
+using Microsoft.DurableTask;
+using Microsoft.DurableTask.Entities;
 using Microsoft.Extensions.Logging;
 using System;
 using System.Collections.Generic;
@@ -19,7 +21,7 @@ namespace Microflow.FlowControl
     {
         public IHttpCallWithRetries HttpCallWithRetries { get; set; }
 
-        private IDurableOrchestrationContext MicroflowDurableContext { get; set; }
+        private TaskOrchestrationContext MicroflowDurableContext { get; set; }
         private IMicroflowRun MicroflowRun { get; set; }
         private MicroflowHttpResponse MicroflowHttpResponse { get; set; }
         private IList<Task> MicroflowTasks { get; set; }
@@ -30,7 +32,7 @@ namespace Microflow.FlowControl
         /// <summary>
         /// MicroflowContext contructor creates all needed class properties used in step execution
         /// </summary>
-        public MicroflowContext(IDurableOrchestrationContext microflowContext,
+        public MicroflowContext(TaskOrchestrationContext microflowContext,
                                 IMicroflowRun workflowRun,
                                 ILogger logger)
         {
@@ -38,14 +40,13 @@ namespace Microflow.FlowControl
             MicroflowRun = workflowRun;
             LogRowKey = TableHelper.GetTableLogRowKeyDescendingByDate(MicroflowDurableContext.CurrentUtcDateTime, MicroflowDurableContext.NewGuid().ToString());
             MicroflowTasks = new List<Task>();
-            Logger = MicroflowDurableContext.CreateReplaySafeLogger(logger);
+            Logger = logger;
             //SubInstanceId = MicroflowDurableContext.NewGuid().ToString();
         }
 
         /// <summary>
         /// Main entry point for step execution
         /// </summary>
-        [Deterministic]
         public async Task RunMicroflow()
         {
             // get the step data from table storage (from PrepareWorkflow)
@@ -56,7 +57,7 @@ namespace Microflow.FlowControl
             ////////////////////////////////////////
             if (!string.IsNullOrWhiteSpace(HttpCallWithRetries.ScaleGroupId))
             {
-                EntityId scaleId = new(ScaleGroupCalls.ScaleGroupMaxConcurrentInstanceCount, HttpCallWithRetries.ScaleGroupId);
+                EntityInstanceId scaleId = new(ScaleGroupCalls.ScaleGroupMaxConcurrentInstanceCount, HttpCallWithRetries.ScaleGroupId);
 
                 CanExecuteNowObject canExeNow = new()
                 {
@@ -71,10 +72,10 @@ namespace Microflow.FlowControl
 #endif
             #endregion
 
-            EntityId projStateId = new(MicroflowStateKeys.WorkflowState, MicroflowRun.WorkflowName);
-            EntityId globalStateId = new(MicroflowStateKeys.GlobalState, MicroflowRun.RunObject.GlobalKey);
-            Task<int> projStateTask = MicroflowDurableContext.CallEntityAsync<int>(projStateId, MicroflowControlKeys.Read);
-            Task<int> globalSateTask = MicroflowDurableContext.CallEntityAsync<int>(globalStateId, MicroflowControlKeys.Read);
+            EntityInstanceId projStateId = new(MicroflowStateKeys.WorkflowState, MicroflowRun.WorkflowName);
+            EntityInstanceId globalStateId = new(MicroflowStateKeys.GlobalState, MicroflowRun.RunObject.GlobalKey);
+            Task<int> projStateTask = MicroflowDurableContext.Entities.CallEntityAsync<int>(projStateId, MicroflowControlKeys.Read);
+            Task<int> globalSateTask = MicroflowDurableContext.Entities.CallEntityAsync<int>(globalStateId, MicroflowControlKeys.Read);
             int projState = await projStateTask;
             int globalState = await globalSateTask;
 
@@ -109,8 +110,8 @@ namespace Microflow.FlowControl
                             count++;
 
                             // timer wait completed, refresh pause states
-                            projStateTask = MicroflowDurableContext.CallEntityAsync<int>(projStateId, MicroflowControlKeys.Read);
-                            globalSateTask = MicroflowDurableContext.CallEntityAsync<int>(globalStateId, MicroflowControlKeys.Read);
+                            projStateTask = MicroflowDurableContext.Entities.CallEntityAsync<int>(projStateId, MicroflowControlKeys.Read);
+                            globalSateTask = MicroflowDurableContext.Entities.CallEntityAsync<int>(globalStateId, MicroflowControlKeys.Read);
                             projState = await projStateTask;
                             globalState = await globalSateTask;
 
@@ -154,7 +155,6 @@ namespace Microflow.FlowControl
         /// <summary>
         /// Do the step callout and process sub steps
         /// </summary>
-        [Deterministic]
         private async Task RunMicroflowStep()
         {
             try
@@ -194,9 +194,9 @@ namespace Microflow.FlowControl
                 //////////////////////////////////////////////
                 if (!string.IsNullOrWhiteSpace(HttpCallWithRetries.ScaleGroupId))
                 {
-                    EntityId countId = new(ScaleGroupCalls.CanExecuteNowInScaleGroupCount, HttpCallWithRetries.ScaleGroupId);
+                    EntityInstanceId countId = new(ScaleGroupCalls.CanExecuteNowInScaleGroupCount, HttpCallWithRetries.ScaleGroupId);
 
-                    await MicroflowDurableContext.CallEntityAsync(countId, MicroflowEntityKeys.Subtract);
+                    await MicroflowDurableContext.Entities.CallEntityAsync(countId, MicroflowEntityKeys.Subtract);
                 }
                 //////////////////////////////////////////////
 #endif
@@ -231,18 +231,22 @@ namespace Microflow.FlowControl
             // send and receive inline flow
             if (!string.IsNullOrWhiteSpace(HttpCallWithRetries.CalloutUrl))
             {
+                HttpCallOrchestratorInput calloutInput = new()
+                {
+                    HttpCall = (HttpCall)HttpCallWithRetries,
+                    RunObjectResponse = runObjectResponseData
+                };
+
                 if (HttpCallWithRetries.RetryDelaySeconds > 0)
                 {
-                    MicroflowHttpResponse = await MicroflowDurableContext.CallSubOrchestratorWithRetryAsync<MicroflowHttpResponse>(CallNames.HttpCallOrchestrator,
-                                                                                                                                   HttpCallWithRetries.GetRetryOptions(),
-                                                                                                                                   subInstanceId,
-                                                                                                                                   (HttpCallWithRetries, runObjectResponseData));
+                    MicroflowHttpResponse = await MicroflowDurableContext.CallSubOrchestratorAsync<MicroflowHttpResponse>(CallNames.HttpCallOrchestrator,
+                                                                                                                                   calloutInput,
+                                                                                                                                   new TaskOptions(HttpCallWithRetries.GetRetryOptions()));
                 }
                 else
                 {
                     MicroflowHttpResponse = await MicroflowDurableContext.CallSubOrchestratorAsync<MicroflowHttpResponse>(CallNames.HttpCallOrchestrator,
-                                                                                                                          subInstanceId,
-                                                                                                                          (HttpCallWithRetries, runObjectResponseData));
+                                                                                                                          calloutInput);
                 }
             }
 
@@ -252,19 +256,17 @@ namespace Microflow.FlowControl
                 {
                     if (HttpCallWithRetries.RetryDelaySeconds > 0)
                     {
-                        MicroflowHttpResponse = await MicroflowDurableContext.CallSubOrchestratorWithRetryAsync<MicroflowHttpResponse>(CallNames.WebhookOrchestrator,
-                                                                                                                                       HttpCallWithRetries.GetRetryOptions(),
-                                                                                                                                       HttpCallWithRetries.WebhookId,
-                                                                                                                                       HttpCallWithRetries);
+                        MicroflowHttpResponse = await MicroflowDurableContext.CallSubOrchestratorAsync<MicroflowHttpResponse>(CallNames.WebhookOrchestrator,
+                                                                                                                                       HttpCallWithRetries,
+                                                                                                                                       new TaskOptions(HttpCallWithRetries.GetRetryOptions()));
 
                         return;
                     }
 
                     MicroflowHttpResponse = await MicroflowDurableContext.CallSubOrchestratorAsync<MicroflowHttpResponse>(CallNames.WebhookOrchestrator,
-                                                                                                                          HttpCallWithRetries.WebhookId,
                                                                                                                           HttpCallWithRetries);
                 }
-                catch (FunctionFailedException fex)
+                catch (TaskFailedException fex)
                 {
                     if (fex.InnerException is TimeoutException tex)
                     {
@@ -319,7 +321,6 @@ namespace Microflow.FlowControl
         /// if substep parentCount = 1 call "ExecuteStep" immediately,
         /// else call "CanExecuteNow" to check concurrent parentCountCompleted
         /// </summary>
-        [Deterministic]
         private async Task ProcessSubSteps()
         {
             if (MicroflowHttpResponse.Success)
@@ -328,7 +329,9 @@ namespace Microflow.FlowControl
             }
             else if(MicroflowHttpResponse.CalloutOrWebhook == CalloutOrWebhook.Callout && !HttpCallWithRetries.StopOnCalloutFailure)
             {
-                MicroflowHttpResponse.SubStepsToRun = JsonSerializer.Deserialize<List<int>>(HttpCallWithRetries.SubStepsToRunForCalloutFailure);
+                MicroflowHttpResponse.SubStepsToRun = string.IsNullOrWhiteSpace(HttpCallWithRetries.SubStepsToRunForCalloutFailure)
+                    ? null
+                    : JsonSerializer.Deserialize<List<int>>(HttpCallWithRetries.SubStepsToRunForCalloutFailure);
 
                 await ContinueProcessing();
             }
@@ -413,7 +416,6 @@ namespace Microflow.FlowControl
         /// Wait for the subStep canExeccuteTasks and process each result,
         /// if true call "ExecuteStep", else discard the subStep/ignore
         /// </summary>
-        [Deterministic]
         private async Task ProcessStepCanExecuteTasks(IList<Task<CanExecuteResult>> canExecuteTasks)
         {
             // when a task compltes, process it and remove it from the task list
@@ -445,35 +447,34 @@ namespace Microflow.FlowControl
         /// Durable entity to keep an in progress count for each concurrent step in the workflow/run
         /// Used by HttpCallOrchestrator and HttpCallWithCallbackOrchestrator
         /// </summary>
-        [FunctionName(MicroflowEntities.StepCount)]
-        public static void StepCounter([EntityTrigger] IDurableEntityContext ctx)
-        {
-            switch (ctx.OperationName)
+        [Function(MicroflowEntities.StepCount)]
+        public static Task StepCounter([EntityTrigger] TaskEntityDispatcher dispatcher)
+            => dispatcher.DispatchAsync(operation =>
             {
-                case MicroflowEntityKeys.Add:
-                    ctx.SetState(ctx.GetState<int>() + 1);
-                    break;
-                //case "reset":
-                //    ctx.SetState(0);
-                //    break;
-                case MicroflowEntityKeys.Read:
-                    ctx.Return(ctx.GetState<int>());
-                    break;
-                case MicroflowEntityKeys.Subtract:
-                    ctx.SetState(ctx.GetState<int>() - 1);
-                    break;
-                    //case "delete":
-                    //    ctx.DeleteState();
-                    //    break;
-            }
-        }
+                int current = operation.State.GetState(typeof(int)) is int i ? i : 0;
+                object result = null;
+
+                switch (operation.Name)
+                {
+                    case MicroflowEntityKeys.Add:
+                        operation.State.SetState(current + 1);
+                        break;
+                    case MicroflowEntityKeys.Read:
+                        result = current;
+                        break;
+                    case MicroflowEntityKeys.Subtract:
+                        operation.State.SetState(current - 1);
+                        break;
+                }
+
+                return new ValueTask<object>(result);
+            });
 #endif
         #endregion
 
         /// <summary>
         /// Log the start of the step
         /// </summary>
-        [Deterministic]
         private void LogStepStart(string subInstanceId)
         {
             MicroflowTasks.Add(MicroflowDurableContext.CallActivityAsync(
@@ -494,7 +495,6 @@ namespace Microflow.FlowControl
         /// <summary>
         /// Log the end of the step
         /// </summary>
-        [Deterministic]
         private void LogStepEnd()
         {
             MicroflowTasks.Add(MicroflowDurableContext.CallActivityAsync(
@@ -518,7 +518,6 @@ namespace Microflow.FlowControl
         /// <summary>
         /// Log a fail of the step
         /// </summary>
-        [Deterministic]
         private void LogStepFail()
         {
             Logger.LogError($"Step {HttpCallWithRetries.RowKey} failed at {MicroflowDurableContext.CurrentUtcDateTime.ToString("HH:mm:ss")}  -  Run ID: {MicroflowRun.RunObject.RunId}");
@@ -542,7 +541,6 @@ namespace Microflow.FlowControl
         /// <summary>
         /// Handle the step execution exception
         /// </summary>
-        [Deterministic]
         private async Task HandleCalloutException(Exception ex)
         {
             Logger.LogWarning($"Step {HttpCallWithRetries.RowKey} an error result at {MicroflowDurableContext.CurrentUtcDateTime.ToString("HH:mm:ss")}  -  Run ID: {MicroflowRun.RunObject.RunId}");

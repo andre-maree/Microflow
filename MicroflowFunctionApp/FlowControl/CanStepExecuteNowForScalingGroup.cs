@@ -4,8 +4,9 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microflow.Models;
 using MicroflowModels;
-using Microsoft.Azure.WebJobs;
-using Microsoft.Azure.WebJobs.Extensions.DurableTask;
+using Microsoft.Azure.Functions.Worker;
+using Microsoft.DurableTask;
+using Microsoft.DurableTask.Entities;
 using static MicroflowModels.Constants;
 
 namespace Microflow.FlowControl
@@ -15,28 +16,27 @@ namespace Microflow.FlowControl
     /// </summary>
     public static class CanStepExecuteNowForScalingGroup
     {
-        [Deterministic]
-        [FunctionName(ScaleGroupCalls.CanExecuteNowInScaleGroup)]
-        public static async Task CheckMaxScaleCountForGroup([OrchestrationTrigger] IDurableOrchestrationContext context)
+        [Function(ScaleGroupCalls.CanExecuteNowInScaleGroup)]
+        public static async Task CheckMaxScaleCountForGroup([OrchestrationTrigger] TaskOrchestrationContext context)
         {
             CanExecuteNowObject canExecuteNowObject = context.GetInput<CanExecuteNowObject>();
-            EntityId countId = new(ScaleGroupCalls.CanExecuteNowInScaleGroupCount, canExecuteNowObject.ScaleGroupId);
+            EntityInstanceId countId = new(ScaleGroupCalls.CanExecuteNowInScaleGroupCount, canExecuteNowObject.ScaleGroupId);
 
-            EntityId scaleGroupCountId = new(ScaleGroupCalls.ScaleGroupMaxConcurrentInstanceCount, canExecuteNowObject.ScaleGroupId);
-            ScaleGroupState scaleGroupState = await context.CallEntityAsync<ScaleGroupState>(scaleGroupCountId, MicroflowControlKeys.Read);
+            EntityInstanceId scaleGroupCountId = new(ScaleGroupCalls.ScaleGroupMaxConcurrentInstanceCount, canExecuteNowObject.ScaleGroupId);
+            ScaleGroupState scaleGroupState = await context.Entities.CallEntityAsync<ScaleGroupState>(scaleGroupCountId, MicroflowControlKeys.Read);
 
             if (scaleGroupState.ScaleGroupMaxConcurrentInstanceCount == 0)
             {
                 return;
             }
 
-            using (await context.LockAsync(countId))
+            await using (await context.Entities.LockEntitiesAsync(countId))
             {
-                int scaleGroupInProcessCount = await context.CallEntityAsync<int>(countId, MicroflowEntityKeys.Read);
+                int scaleGroupInProcessCount = await context.Entities.CallEntityAsync<int>(countId, MicroflowEntityKeys.Read);
 
                 if (scaleGroupInProcessCount < scaleGroupState.ScaleGroupMaxConcurrentInstanceCount)
                 {
-                    await context.CallEntityAsync(countId, MicroflowEntityKeys.Add);
+                    await context.Entities.CallEntityAsync(countId, MicroflowEntityKeys.Add);
 
                     return;
                 }
@@ -58,13 +58,13 @@ namespace Microflow.FlowControl
                         await context.CreateTimer(deadline, cts.Token);
                         count++;
 
-                        using (await context.LockAsync(countId))
+                        await using (await context.Entities.LockEntitiesAsync(countId))
                         {
-                            int scaleGroupInProcessCount = await context.CallEntityAsync<int>(countId, MicroflowEntityKeys.Read);
+                            int scaleGroupInProcessCount = await context.Entities.CallEntityAsync<int>(countId, MicroflowEntityKeys.Read);
 
                             if (scaleGroupInProcessCount < scaleGroupState.ScaleGroupMaxConcurrentInstanceCount)
                             {
-                                await context.CallEntityAsync<int>(countId, MicroflowEntityKeys.Add);
+                                await context.Entities.CallEntityAsync<int>(countId, MicroflowEntityKeys.Add);
 
                                 return;
                             }
@@ -101,43 +101,48 @@ namespace Microflow.FlowControl
         /// <summary>
         /// Durable entity to keep a count for each run and each step in the run
         /// </summary>
-        [FunctionName(ScaleGroupCalls.CanExecuteNowInScaleGroupCount)]
-        public static void CanExecuteNowInScalingGroupCounter([EntityTrigger] IDurableEntityContext ctx)
-        {
-            switch (ctx.OperationName)
+        [Function(ScaleGroupCalls.CanExecuteNowInScaleGroupCount)]
+        public static Task CanExecuteNowInScalingGroupCounter([EntityTrigger] TaskEntityDispatcher dispatcher)
+            => dispatcher.DispatchAsync(operation =>
             {
-                case MicroflowEntityKeys.Add:
-                    ctx.SetState(ctx.GetState<int>() + 1);
-                    break;
-                case MicroflowEntityKeys.Subtract:
-                    int state = ctx.GetState<int>();
-                    ctx.SetState(state <= 0 ? 0 : state - 1);
-                    break;
-                case MicroflowEntityKeys.Read:
-                    ctx.Return(ctx.GetState<int>());
-                    break;
-                    //case "delete":
-                    //    ctx.DeleteState();
-                    //    break;
-            }
-        }
+                int current = operation.State.GetState(typeof(int)) is int i ? i : 0;
+                object result = null;
 
-        [FunctionName(ScaleGroupCalls.ScaleGroupMaxConcurrentInstanceCount)]
-        public static void ScaleGroupMaxConcurrentInstanceCounter([EntityTrigger] IDurableEntityContext ctx)
-        {
-            switch (ctx.OperationName.ToLowerInvariant())
+                switch (operation.Name)
+                {
+                    case MicroflowEntityKeys.Add:
+                        operation.State.SetState(current + 1);
+                        break;
+                    case MicroflowEntityKeys.Subtract:
+                        operation.State.SetState(current <= 0 ? 0 : current - 1);
+                        break;
+                    case MicroflowEntityKeys.Read:
+                        result = current;
+                        break;
+                }
+
+                return new ValueTask<object>(result);
+            });
+
+        [Function(ScaleGroupCalls.ScaleGroupMaxConcurrentInstanceCount)]
+        public static Task ScaleGroupMaxConcurrentInstanceCounter([EntityTrigger] TaskEntityDispatcher dispatcher)
+            => dispatcher.DispatchAsync(operation =>
             {
-                case MicroflowEntityKeys.Set:
-                    ctx.SetState(ctx.GetInput<ScaleGroupState>());
-                    break;
-                case MicroflowEntityKeys.Read:
-                    ctx.Return(ctx.GetState<ScaleGroupState>());
-                    break;
-                //case "delete":
-                //    ctx.DeleteState();
-                //    break;
-            }
-        }
+                ScaleGroupState current = operation.State.GetState(typeof(ScaleGroupState)) as ScaleGroupState;
+                object result = null;
+
+                switch (operation.Name.ToLowerInvariant())
+                {
+                    case MicroflowEntityKeys.Set:
+                        operation.State.SetState(operation.GetInput<ScaleGroupState>());
+                        break;
+                    case MicroflowEntityKeys.Read:
+                        result = current;
+                        break;
+                }
+
+                return new ValueTask<object>(result);
+            });
     }
 }
 #endif

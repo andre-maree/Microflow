@@ -4,7 +4,9 @@ using Azure.Data.Tables;
 using Azure.Data.Tables.Models;
 using MicroflowModels;
 using MicroflowModels.Helpers;
-using Microsoft.Azure.WebJobs.Extensions.DurableTask;
+using Microsoft.DurableTask.Client;
+using Microsoft.DurableTask.Client.Entities;
+using Microsoft.DurableTask.Entities;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -68,7 +70,7 @@ namespace MicroflowShared
         /// <summary>
         /// Skips workflow and global states, deletes, workflow save, create tables
         /// </summary>
-        public static async Task<HttpResponseMessage> QuickInsert(this IDurableOrchestrationClient client,
+        public static async Task<HttpResponseMessage> QuickInsert(this DurableTaskClient client,
                                                                            string content,
                                                                            string globalKey)
         {
@@ -107,7 +109,7 @@ namespace MicroflowShared
         /// <summary>
         /// Also does workflow and global states, deletes, workflow save, create tables
         /// </summary>
-        public static async Task<HttpResponseMessage> UpsertWorkflow(this IDurableEntityClient client,
+        public static async Task<HttpResponseMessage> UpsertWorkflow(this DurableTaskClient client,
                                                                            string content,
                                                                            string globalKey)
         {
@@ -115,34 +117,35 @@ namespace MicroflowShared
 
             var parseResult = await ParseMicroflow(content, globalKey);
 
-            EntityId projStateId = new(MicroflowStateKeys.WorkflowState, parseResult.WorkflowNameVersion);
+            EntityInstanceId projStateId = new(MicroflowStateKeys.WorkflowState, parseResult.WorkflowNameVersion);
 
             try
             {
-                Task<EntityStateResponse<int>>? globStateTask = null;
+                Task<EntityMetadata<int>?>? globStateTask = null;
 
                 if (!string.IsNullOrWhiteSpace(globalKey))
                 {
-                    EntityId globalStateId = new(MicroflowStateKeys.GlobalState, globalKey);
-                    globStateTask = client.ReadEntityStateAsync<int>(globalStateId);
+                    EntityInstanceId globalStateId = new(MicroflowStateKeys.GlobalState, globalKey);
+                    globStateTask = client.Entities.GetEntityAsync<int>(globalStateId);
                 }
                 // do not do anything, wait for the stopped workflow to be ready
-                Task<EntityStateResponse<int>>? projStateTask = client.ReadEntityStateAsync<int>(projStateId);
+                Task<EntityMetadata<int>?>? projStateTask = client.Entities.GetEntityAsync<int>(projStateId);
                 int globState = MicroflowStates.Ready;
                 if (globStateTask != null)
                 {
-                    await globStateTask;
-                    globState = globStateTask.Result.EntityState;
+                    EntityMetadata<int>? globStateResult = await globStateTask;
+                    globState = globStateResult is null ? 0 : globStateResult.State;
                 }
 
-                EntityStateResponse<int> projState = await projStateTask;
-                if (projState.EntityState != MicroflowStates.Ready || globState != MicroflowStates.Ready)
+                EntityMetadata<int>? projState = await projStateTask;
+                int projStateValue = projState is null ? 0 : projState.State;
+                if (projStateValue != MicroflowStates.Ready || globState != MicroflowStates.Ready)
                 {
                     return new HttpResponseMessage(HttpStatusCode.Locked);
                 }
 
                 // set workflow ready to false
-                await client.SignalEntityAsync(projStateId, MicroflowControlKeys.Pause);
+                await client.Entities.SignalEntityAsync(projStateId, MicroflowControlKeys.Pause);
                 doneReadyFalse = true;
 
                 // create the storage tables for the workflow
@@ -186,7 +189,7 @@ namespace MicroflowShared
                 // if workflow ready was set to false, always set it to true
                 if (doneReadyFalse)
                 {
-                    await client.SignalEntityAsync(projStateId, MicroflowControlKeys.Ready);
+                    await client.Entities.SignalEntityAsync(projStateId, MicroflowControlKeys.Ready);
                 }
             }
         }

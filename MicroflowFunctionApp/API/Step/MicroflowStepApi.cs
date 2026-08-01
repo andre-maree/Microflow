@@ -1,15 +1,16 @@
 using System;
 using System.Collections.Generic;
-using System.Net;
-using System.Net.Http;
+using System.IO;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microflow.Helpers;
 using MicroflowModels;
 using MicroflowModels.Helpers;
-using Microsoft.Azure.WebJobs;
-using Microsoft.Azure.WebJobs.Extensions.DurableTask;
-using Microsoft.Azure.WebJobs.Extensions.Http;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Azure.Functions.Worker;
+using Microsoft.DurableTask;
+using Microsoft.DurableTask.Client;
 using Microsoft.Extensions.Logging;
 using static MicroflowModels.Constants;
 
@@ -20,13 +21,19 @@ namespace Microflow.Api.Step
         /// <summary>
         /// Run specified steps in a workflow
         /// </summary>
-        [FunctionName(CallNames.RunFromSteps)]
-        public static async Task<HttpResponseMessage> RunFromStep([HttpTrigger(AuthorizationLevel.Anonymous, "post",
-                                                                      Route = MicroflowPath + "/RunFromSteps/{workflowName}/{globalKey?}")] HttpRequestMessage req,
-                                                                      [DurableClient] IDurableOrchestrationClient client,
+        [Function(CallNames.RunFromSteps)]
+        public static async Task<IActionResult> RunFromStep([HttpTrigger(AuthorizationLevel.Anonymous, "post",
+                                                                      Route = MicroflowPath + "/RunFromSteps/{workflowName}/{globalKey?}")] HttpRequest req,
+                                                                      [DurableClient] DurableTaskClient client,
                                                                       string workflowName, string globalKey)
         {
-            List<int> steps = JsonSerializer.Deserialize<List<int>>(await req.Content.ReadAsStringAsync());
+            string body;
+            using (StreamReader reader = new(req.Body))
+            {
+                body = await reader.ReadToEndAsync();
+            }
+
+            List<int> steps = JsonSerializer.Deserialize<List<int>>(body);
 
             MicroflowRun workflowRun = new()
             {
@@ -47,9 +54,12 @@ namespace Microflow.Api.Step
                 workflowRun.RunObject.GlobalKey = globalKey;
             }
 
-            await client.StartNewAsync(CallNames.RunFromStepsOrchestrator, workflowRun.OrchestratorInstanceId, (workflowRun, steps));
+            await client.ScheduleNewOrchestrationInstanceAsync(
+                CallNames.RunFromStepsOrchestrator,
+                (workflowRun, steps),
+                new StartOrchestrationOptions(workflowRun.OrchestratorInstanceId));
 
-            return await client.WaitForCompletionOrCreateCheckStatusResponseAsync(req, workflowRun.OrchestratorInstanceId, TimeSpan.FromSeconds(1));
+            return new OkObjectResult(workflowRun.OrchestratorInstanceId);
         }
 
 
@@ -57,13 +67,12 @@ namespace Microflow.Api.Step
         /// Start a new workflow run
         /// </summary>
         /// <returns></returns>
-        [Deterministic]
-        [FunctionName(CallNames.RunFromStepsOrchestrator)]
-        public static async Task StartFromSteps([OrchestrationTrigger] IDurableOrchestrationContext context, ILogger logger)
+        [Function(CallNames.RunFromStepsOrchestrator)]
+        public static async Task StartFromSteps([OrchestrationTrigger] TaskOrchestrationContext context)
         {
             (MicroflowRun workflowRun, List<int> steps) = context.GetInput<(MicroflowRun, List<int>)>();
 
-            var slog = context.CreateReplaySafeLogger(logger);
+            var slog = context.CreateReplaySafeLogger(nameof(MicroflowStepApi));
 
             // log start
             string logRowKey = TableHelper.GetTableLogRowKeyDescendingByDate(context.CurrentUtcDateTime, $"_{workflowRun.OrchestratorInstanceId}_RunFromSteps");
@@ -101,9 +110,9 @@ namespace Microflow.Api.Step
         /// <summary>
         /// Get a Microflow step config
         /// </summary>
-        [FunctionName("GetStep")]
-        public static async Task<HttpResponseMessage> GetMicroflowStep([HttpTrigger(AuthorizationLevel.Anonymous, "get",
-                                                                      Route = MicroflowPath + "/GetStep/{workflowName}/{stepNumber}")] HttpRequestMessage req,
+        [Function("GetStep")]
+        public static async Task<IActionResult> GetMicroflowStep([HttpTrigger(AuthorizationLevel.Anonymous, "get",
+                                                                      Route = MicroflowPath + "/GetStep/{workflowName}/{stepNumber}")] HttpRequest req,
                                                                       string workflowName, string stepNumber)
         {
             HttpCallWithRetries step = await new MicroflowRun()
@@ -115,35 +124,44 @@ namespace Microflow.Api.Step
                 }
             }.GetStep();
 
-            return new(HttpStatusCode.OK)
-            {
-                Content = new StringContent(JsonSerializer.Serialize(step))
-            };
+            return new OkObjectResult(JsonSerializer.Serialize(step));
         }
 
         /// <summary>
         /// Upsert a complete Microflow step config
         /// </summary>
-        [FunctionName("UpsertStep")]
-        public static async Task<HttpResponseMessage> UpsertMicroflowStep([HttpTrigger(AuthorizationLevel.Anonymous, "put",
-                                                                      Route = MicroflowPath + "/UpsertStep")] HttpRequestMessage req)
+        [Function("UpsertStep")]
+        public static async Task<IActionResult> UpsertMicroflowStep([HttpTrigger(AuthorizationLevel.Anonymous, "put",
+                                                                      Route = MicroflowPath + "/UpsertStep")] HttpRequest req)
         {
-            HttpCallWithRetries step = JsonSerializer.Deserialize<HttpCallWithRetries>(await req.Content.ReadAsStringAsync());
+            string body;
+            using (StreamReader reader = new(req.Body))
+            {
+                body = await reader.ReadToEndAsync();
+            }
+
+            HttpCallWithRetries step = JsonSerializer.Deserialize<HttpCallWithRetries>(body);
 
             await step.UpsertStep();
 
-            return new(HttpStatusCode.OK);
+            return new OkResult();
         }
 
         /// <summary>
         /// Update Microflow step config properties
         /// </summary>
-        [FunctionName("SetStepProperties")]
-        public static async Task<HttpResponseMessage> SetMicroflowStepProperties([HttpTrigger(AuthorizationLevel.Anonymous, "put",
-                                                                      Route = MicroflowPath + "/SetStepProperties/{workflowName}/{stepNumber}")] HttpRequestMessage req,
+        [Function("SetStepProperties")]
+        public static async Task<IActionResult> SetMicroflowStepProperties([HttpTrigger(AuthorizationLevel.Anonymous, "put",
+                                                                      Route = MicroflowPath + "/SetStepProperties/{workflowName}/{stepNumber}")] HttpRequest req,
                                                                       string workflowName, string stepNumber)
         {
-            List<KeyValuePair<string, object>> kvpList = JsonSerializer.Deserialize<List<KeyValuePair<string, object>>>(await req.Content.ReadAsStringAsync());
+            string body;
+            using (StreamReader reader = new(req.Body))
+            {
+                body = await reader.ReadToEndAsync();
+            }
+
+            List<KeyValuePair<string, object>> kvpList = JsonSerializer.Deserialize<List<KeyValuePair<string, object>>>(body);
 
             Type t = typeof(HttpCallWithRetries);
 
@@ -176,7 +194,7 @@ namespace Microflow.Api.Step
 
             await step.UpsertStep();
 
-            return new(HttpStatusCode.OK);
+            return new OkResult();
         }
     }
 }

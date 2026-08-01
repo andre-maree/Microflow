@@ -1,16 +1,20 @@
-﻿#define INCLUDE_scalegroups
+#define INCLUDE_scalegroups
 #if INCLUDE_scalegroups
 using MicroflowModels;
-using Microsoft.Azure.WebJobs;
-using Microsoft.Azure.WebJobs.Extensions.DurableTask;
-using Microsoft.Azure.WebJobs.Extensions.Http;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Azure.Functions.Worker;
+using Microsoft.DurableTask;
+using Microsoft.DurableTask.Client;
+using Microsoft.DurableTask.Client.Entities;
+using Microsoft.DurableTask.Entities;
 using Newtonsoft.Json.Linq;
 using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Net;
-using System.Net.Http;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -23,77 +27,78 @@ namespace MicroflowApi
         /// <summary>
         /// Get max instance count for scale group
         /// </summary>
-        [FunctionName("Get" + ScaleGroupCalls.ScaleGroup)]
-        public static async Task<HttpResponseMessage> GetScaleGroup([HttpTrigger(AuthorizationLevel.Anonymous, "get",
-                                                                  Route = MicroflowPath + "/ScaleGroup/{scaleGroupId}")] HttpRequestMessage req,
-                                                                  [DurableClient] IDurableEntityClient client, string scaleGroupId)
+        [Function("Get" + ScaleGroupCalls.ScaleGroup)]
+        public static async Task<IActionResult> GetScaleGroup([HttpTrigger(AuthorizationLevel.Anonymous, "get",
+                                                                  Route = MicroflowPath + "/ScaleGroup/{scaleGroupId}")] HttpRequest req,
+                                                                  [DurableClient] DurableTaskClient client, string scaleGroupId)
         {
             Dictionary<string, ScaleGroupState> result = new();
-            EntityQueryResult res = null;
 
-            using (CancellationTokenSource cts = new())
+            EntityQuery query = new()
             {
-                res = await client.ListEntitiesAsync(new EntityQuery()
-                {
-                    PageSize = 99999999,
-                    EntityName = ScaleGroupCalls.ScaleGroupMaxConcurrentInstanceCount,
-                    FetchState = true
-                }, cts.Token);
-            }
+                InstanceIdStartsWith = ScaleGroupCalls.ScaleGroupMaxConcurrentInstanceCount,
+                IncludeState = true
+            };
 
-            if (string.IsNullOrWhiteSpace(scaleGroupId))
+            await foreach (EntityMetadata<ScaleGroupState> rr in client.Entities.GetAllEntitiesAsync<ScaleGroupState>(query))
             {
-                foreach (DurableEntityStatus rr in res.Entities)
+                if (string.IsNullOrWhiteSpace(scaleGroupId) || rr.Id.Key.Equals(scaleGroupId))
                 {
-                    result.Add(rr.EntityId.EntityKey, rr.State.Value<ScaleGroupState>());
-                }
-            }
-            else
-            {
-                foreach (DurableEntityStatus rr in res.Entities.Where(e => e.EntityId.EntityKey.Equals(scaleGroupId)))
-                {
-                    result.Add(rr.EntityId.EntityKey, rr.State.ToObject<ScaleGroupState>());
+                    result.Add(rr.Id.Key, rr.State);
                 }
             }
 
-            StringContent content = new(JsonConvert.SerializeObject(result));
-
-            return new HttpResponseMessage(HttpStatusCode.OK)
+            return new ContentResult
             {
-                Content = content
+                Content = JsonConvert.SerializeObject(result),
+                StatusCode = (int)HttpStatusCode.OK,
+                ContentType = "application/json"
             };
         }
 
         /// <summary>
         /// Set the max instance count for scale group, default to wait for 5 seconds
         /// </summary>
-        [FunctionName("Set" + ScaleGroupCalls.ScaleGroup)]
-        public static async Task<HttpResponseMessage> ScaleGroup([HttpTrigger(AuthorizationLevel.Anonymous, "post",
-                                                                  Route = MicroflowPath + "/ScaleGroup/{scaleGroupId}/{maxWaitSeconds:int?}")] HttpRequestMessage req,
-                                                                  [DurableClient] IDurableOrchestrationClient client, string scaleGroupId, int? maxWaitSeconds)
+        [Function("Set" + ScaleGroupCalls.ScaleGroup)]
+        public static async Task<IActionResult> ScaleGroup([HttpTrigger(AuthorizationLevel.Anonymous, "post",
+                                                                  Route = MicroflowPath + "/ScaleGroup/{scaleGroupId}/{maxWaitSeconds:int?}")] HttpRequest req,
+                                                                  [DurableClient] DurableTaskClient client, string scaleGroupId, int? maxWaitSeconds)
         {
-            ScaleGroupState state = JsonConvert.DeserializeObject<ScaleGroupState>(await req.Content.ReadAsStringAsync());
+            string body;
+            using (StreamReader reader = new(req.Body))
+            {
+                body = await reader.ReadToEndAsync();
+            }
 
-            string instanceId = await client.StartNewAsync("SetScaleGroupMaxConcurrentCount", null, (scaleGroupId, state));
+            ScaleGroupState state = JsonConvert.DeserializeObject<ScaleGroupState>(body);
 
-            return await client.WaitForCompletionOrCreateCheckStatusResponseAsync(req, instanceId, TimeSpan.FromSeconds(maxWaitSeconds is null
-                                                                                   ? 5
-                                                                                   : maxWaitSeconds.Value));
+            string instanceId = await client.ScheduleNewOrchestrationInstanceAsync("SetScaleGroupMaxConcurrentCount", (scaleGroupId, state));
+
+            using CancellationTokenSource cts = new(TimeSpan.FromSeconds(maxWaitSeconds is null ? 5 : maxWaitSeconds.Value));
+
+            try
+            {
+                await client.WaitForInstanceCompletionAsync(instanceId, cts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+
+            return new OkObjectResult(instanceId);
         }
 
         /// <summary>
         /// Set the scale group max concurrent instance count orchestration
         /// </summary>
         /// <returns></returns>
-        [Deterministic]
-        [FunctionName("SetScaleGroupMaxConcurrentCount")]
-        public static async Task SetScaleGroupMaxOrchestration([OrchestrationTrigger] IDurableOrchestrationContext context)
+        [Function("SetScaleGroupMaxConcurrentCount")]
+        public static async Task SetScaleGroupMaxOrchestration([OrchestrationTrigger] TaskOrchestrationContext context)
         {
             (string scaleGroupId, ScaleGroupState state) = context.GetInput<(string, ScaleGroupState)>();
 
-            EntityId scaleGroupCountId = new(ScaleGroupCalls.ScaleGroupMaxConcurrentInstanceCount, scaleGroupId);
+            EntityInstanceId scaleGroupCountId = new(ScaleGroupCalls.ScaleGroupMaxConcurrentInstanceCount, scaleGroupId);
 
-            await context.CallEntityAsync(scaleGroupCountId, MicroflowEntityKeys.Set, state);
+            await context.Entities.CallEntityAsync(scaleGroupCountId, MicroflowEntityKeys.Set, state);
         }
     }
 }

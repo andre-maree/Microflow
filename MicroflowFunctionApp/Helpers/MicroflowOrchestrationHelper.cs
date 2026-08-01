@@ -1,7 +1,8 @@
-﻿using Microflow.MicroflowTableModels;
+using Microflow.MicroflowTableModels;
 using MicroflowModels;
 using MicroflowModels.Helpers;
-using Microsoft.Azure.WebJobs.Extensions.DurableTask;
+using Microsoft.DurableTask;
+using Microsoft.DurableTask.Entities;
 using Microsoft.Extensions.Logging;
 using System;
 using System.Collections.Generic;
@@ -17,8 +18,7 @@ namespace Microflow.Helpers
         /// Start a new workflow run
         /// </summary>
         /// <returns></returns>
-        [Deterministic]
-        public static async Task StartMicroflow(this IDurableOrchestrationContext context,
+        public static async Task StartMicroflow(this TaskOrchestrationContext context,
                                                        ILogger log,
                                                        MicroflowRun workflowRun)
         {
@@ -47,12 +47,10 @@ namespace Microflow.Helpers
         /// does the looping and calls "ExecuteStep" for each top level step,
         /// by getting step -1 from table storage
         /// </summary>
-        [Deterministic]
-        public static async Task MicroflowStart(this IDurableOrchestrationContext context,
+        public static async Task MicroflowStart(this TaskOrchestrationContext context,
                                                           ILogger log,
                                                           MicroflowRun workflowRun)
         {
-            // do the looping
             for (int i = 1; i <= workflowRun.Loop; i++)
             {
                 // get the top container step from table storage (from PrepareWorkflow)
@@ -96,22 +94,21 @@ namespace Microflow.Helpers
         /// <summary>
         /// Check if workflow ready is true, else wait with a timer (this is a durable monitor), called from start
         /// </summary>
-        [Deterministic]
-        public static async Task<bool> MicroflowCheckAndWaitForReadyToRun(this IDurableOrchestrationContext context,
+        public static async Task<bool> MicroflowCheckAndWaitForReadyToRun(this TaskOrchestrationContext context,
                                                                  string workflowName,
                                                                  string globalKey = null)
         {
-            EntityId projStateId = new(MicroflowStateKeys.WorkflowState, workflowName);
-            Task<int> projStateTask = context.CallEntityAsync<int>(projStateId, MicroflowControlKeys.Read);
+            EntityInstanceId projStateId = new(MicroflowStateKeys.WorkflowState, workflowName);
+            Task<int> projStateTask = context.Entities.CallEntityAsync<int>(projStateId, MicroflowControlKeys.Read);
 
             bool doGlobal = !string.IsNullOrWhiteSpace(globalKey);
             Task<int> globalSateTask = null;
-            EntityId globalStateId;
+            EntityInstanceId globalStateId;
             int globalState = 0;
             if (doGlobal)
             {
-                globalStateId = new EntityId(MicroflowStateKeys.GlobalState, globalKey);
-                globalSateTask = context.CallEntityAsync<int>(globalStateId, MicroflowControlKeys.Read);
+                globalStateId = new EntityInstanceId(MicroflowStateKeys.GlobalState, globalKey);
+                globalSateTask = context.Entities.CallEntityAsync<int>(globalStateId, MicroflowControlKeys.Read);
             }
 
             int projState = await projStateTask;
@@ -146,9 +143,9 @@ namespace Microflow.Helpers
                             count++;
 
                             // timer wait completed, refresh pause states
-                            projStateTask = context.CallEntityAsync<int>(projStateId, MicroflowControlKeys.Read);
+                            projStateTask = context.Entities.CallEntityAsync<int>(projStateId, MicroflowControlKeys.Read);
 
-                            if (doGlobal) globalSateTask = context.CallEntityAsync<int>(globalStateId, MicroflowControlKeys.Read);
+                            if (doGlobal) globalSateTask = context.Entities.CallEntityAsync<int>(globalStateId, MicroflowControlKeys.Read);
 
                             projState = await projStateTask;
 
@@ -193,16 +190,14 @@ namespace Microflow.Helpers
             return false;
         }
 
-        [Deterministic]
-        public static void SetMicroflowStateReady(this IDurableOrchestrationContext context, MicroflowRun workflowRun)
+        public static void SetMicroflowStateReady(this TaskOrchestrationContext context, MicroflowRun workflowRun)
         {
-            EntityId projStateId = new(MicroflowStateKeys.WorkflowState, workflowRun.WorkflowName);
+            EntityInstanceId projStateId = new(MicroflowStateKeys.WorkflowState, workflowRun.WorkflowName);
 
-            context.SignalEntity(projStateId, MicroflowControlKeys.Ready);
+            context.Entities.SignalEntityAsync(projStateId, MicroflowControlKeys.Ready);
         }
 
-        [Deterministic]
-        public static async Task LogOrchestrationEnd(this IDurableOrchestrationContext context,
+        public static async Task LogOrchestrationEnd(this TaskOrchestrationContext context,
                                                      MicroflowRun workflowRun,
                                                      string logRowKey)
         {
@@ -217,8 +212,7 @@ namespace Microflow.Helpers
             await context.CallActivityAsync(CallNames.LogOrchestration, logEntity);
         }
 
-        [Deterministic]
-        public static async Task LogOrchestrationStartAsync(this IDurableOrchestrationContext context,
+        public static async Task LogOrchestrationStartAsync(this TaskOrchestrationContext context,
                                                             MicroflowRun workflowRun,
                                                             string logRowKey)
         {

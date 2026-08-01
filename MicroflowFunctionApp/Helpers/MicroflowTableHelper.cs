@@ -1,4 +1,4 @@
-﻿using System.Threading.Tasks;
+using System.Threading.Tasks;
 using Azure;
 using Azure.Data.Tables;
 using Microflow.MicroflowTableModels;

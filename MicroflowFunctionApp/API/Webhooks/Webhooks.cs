@@ -1,9 +1,10 @@
 using System.Net;
 using System.Threading.Tasks;
-using Microsoft.Azure.WebJobs;
-using Microsoft.Azure.WebJobs.Extensions.Http;
-using System.Net.Http;
-using Microsoft.Azure.WebJobs.Extensions.DurableTask;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Extensions;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Azure.Functions.Worker;
+using Microsoft.DurableTask.Client;
 using MicroflowModels.Helpers;
 using MicroflowModels;
 using System;
@@ -22,15 +23,15 @@ namespace Microflow.Webhooks
         ///// <summary>
         ///// For a webhook defined as {webhookId}/{action}
         ///// </summary>
-        [FunctionName("Webhook")]
-        public static async Task<HttpResponseMessage> WebhookWithAction(
+        [Function("Webhook")]
+        public static async Task<IActionResult> WebhookWithAction(
         [HttpTrigger(AuthorizationLevel.Function, "get", "post",
-        Route = Constants.MicroflowPath + "/Webhooks/{webhookId}/{action?}")] HttpRequestMessage req,
-        [DurableClient] IDurableOrchestrationClient orchClient,
+        Route = Constants.MicroflowPath + "/Webhooks/{webhookId}/{action?}")] HttpRequest req,
+        [DurableClient] DurableTaskClient orchClient,
         string webhookId, string action)
-            => await orchClient.ProcessWebhook(webhookId, action, req.RequestUri);
+            => await orchClient.ProcessWebhook(webhookId, action, new Uri(req.GetDisplayUrl()));
 
-        private static async Task<HttpResponseMessage> ProcessWebhook(this IDurableOrchestrationClient client,
+        private static async Task<IActionResult> ProcessWebhook(this DurableTaskClient client,
                                                                         string webhookId,
                                                                         string action,
                                                                         Uri location)
@@ -39,7 +40,7 @@ namespace Microflow.Webhooks
 
             if (webhook == null)
             {
-                return new(HttpStatusCode.NotFound);
+                return new StatusCodeResult((int)HttpStatusCode.NotFound);
             }
 
             try
@@ -49,7 +50,7 @@ namespace Microflow.Webhooks
                 {
                     if (!string.IsNullOrWhiteSpace(webhook.WebhookSubStepsMapping))
                     {
-                        return new(HttpStatusCode.NotFound);
+                        return new StatusCodeResult((int)HttpStatusCode.NotFound);
                     }
 
                     await client.RaiseEventAsync(webhookId, webhookId, new MicroflowHttpResponse()
@@ -58,13 +59,13 @@ namespace Microflow.Webhooks
                         HttpResponseStatusCode = 200
                     });
 
-                    return new(HttpStatusCode.OK);
+                    return new StatusCodeResult((int)HttpStatusCode.OK);
                 }
 
                 // with action
                 if (string.IsNullOrWhiteSpace(webhook.WebhookSubStepsMapping))
                 {
-                    return new(HttpStatusCode.NotFound);
+                    return new StatusCodeResult((int)HttpStatusCode.NotFound);
                 }
 
                 List<SubStepsMappingForActions> webhookSubStepsMapping = JsonSerializer.Deserialize<List<SubStepsMappingForActions>>(webhook.WebhookSubStepsMapping);
@@ -85,38 +86,35 @@ namespace Microflow.Webhooks
                 }
                 else
                 {
-                    return new(HttpStatusCode.NotFound);
+                    return new StatusCodeResult((int)HttpStatusCode.NotFound);
                 }
 
                 await client.RaiseEventAsync(webhookId, webhookId, webhookResult);
 
-                return new(HttpStatusCode.OK);
+                return new StatusCodeResult((int)HttpStatusCode.OK);
             }
             catch (ArgumentException)
             {
                 try
                 {
-                    DurableOrchestrationStatus statusCheck = await client.GetStatusAsync("callout" + webhookId);
+                    OrchestrationMetadata statusCheck = await client.GetInstanceAsync("callout" + webhookId);
 
                     if (statusCheck == null)
                     {
-                        return new(HttpStatusCode.NotFound);
+                        return new StatusCodeResult((int)HttpStatusCode.NotFound);
                     }
 
                     // unliky but possible that the event have not yet been created
-                    HttpResponseMessage response = new(HttpStatusCode.Accepted);
-                    response.Headers.Location = location;
-
-                    return response;
+                    return new StatusCodeResult((int)HttpStatusCode.Accepted);
                 }
                 catch
                 {
-                    return new(HttpStatusCode.InternalServerError);
+                    return new StatusCodeResult((int)HttpStatusCode.InternalServerError);
                 }
             }
             catch
             {
-                return new(HttpStatusCode.InternalServerError);
+                return new StatusCodeResult((int)HttpStatusCode.InternalServerError);
             }
         }
     }

@@ -36,6 +36,7 @@ namespace MicroflowModels
             public const string LogMicroflowHttpData = "BlobLogRequest";
             public const string LogOrchestration = "LogOrchestration";
             public const string HttpCallOrchestrator = "HttpCallOrchestrator";
+            public const string HttpCallActivity = "HttpCallActivity";
             public const string WebhookOrchestrator = "WebhookOrchestrator";
             public const string MicroflowStart = "MicroflowStart";
             public const string MicroflowStartOrchestration = "MicroflowStartOrchestration";
