@@ -70,7 +70,7 @@ namespace MicroflowApi
 
             ScaleGroupState state = JsonConvert.DeserializeObject<ScaleGroupState>(body);
 
-            string instanceId = await client.ScheduleNewOrchestrationInstanceAsync("SetScaleGroupMaxConcurrentCount", (scaleGroupId, state));
+            string instanceId = await client.ScheduleNewOrchestrationInstanceAsync("SetScaleGroupMaxConcurrentCount", new ScaleGroupOrchestrationInput(scaleGroupId, state));
 
             using CancellationTokenSource cts = new(TimeSpan.FromSeconds(maxWaitSeconds is null ? 5 : maxWaitSeconds.Value));
 
@@ -92,11 +92,33 @@ namespace MicroflowApi
         [Function("SetScaleGroupMaxConcurrentCount")]
         public static async Task SetScaleGroupMaxOrchestration([OrchestrationTrigger] TaskOrchestrationContext context)
         {
-            (string scaleGroupId, ScaleGroupState state) = context.GetInput<(string, ScaleGroupState)>();
+            ScaleGroupOrchestrationInput input = context.GetInput<ScaleGroupOrchestrationInput>();
 
-            EntityInstanceId scaleGroupCountId = new(ScaleGroupCalls.ScaleGroupMaxConcurrentInstanceCount, scaleGroupId);
+            EntityInstanceId scaleGroupCountId = new(ScaleGroupCalls.ScaleGroupMaxConcurrentInstanceCount, input.ScaleGroupId);
 
-            await context.Entities.CallEntityAsync(scaleGroupCountId, MicroflowEntityKeys.Set, state);
+            await context.Entities.CallEntityAsync(scaleGroupCountId, MicroflowEntityKeys.Set, input.State);
+        }
+
+        /// <summary>
+        /// Serializable input for the SetScaleGroupMaxConcurrentCount orchestration.
+        /// A DTO is used instead of a ValueTuple because the isolated-worker System.Text.Json
+        /// serializer does not serialize ValueTuple fields, causing null values on deserialization.
+        /// </summary>
+        public class ScaleGroupOrchestrationInput
+        {
+            public ScaleGroupOrchestrationInput()
+            {
+            }
+
+            public ScaleGroupOrchestrationInput(string scaleGroupId, ScaleGroupState state)
+            {
+                ScaleGroupId = scaleGroupId;
+                State = state;
+            }
+
+            public string ScaleGroupId { get; set; }
+
+            public ScaleGroupState State { get; set; }
         }
     }
 }

@@ -241,12 +241,13 @@ namespace Microflow.FlowControl
                 {
                     MicroflowHttpResponse = await MicroflowDurableContext.CallSubOrchestratorAsync<MicroflowHttpResponse>(CallNames.HttpCallOrchestrator,
                                                                                                                                    calloutInput,
-                                                                                                                                   new TaskOptions(HttpCallWithRetries.GetRetryOptions()));
+                                                                                                                                   new SubOrchestrationOptions(new TaskOptions(HttpCallWithRetries.GetRetryOptions()), subInstanceId));
                 }
                 else
                 {
                     MicroflowHttpResponse = await MicroflowDurableContext.CallSubOrchestratorAsync<MicroflowHttpResponse>(CallNames.HttpCallOrchestrator,
-                                                                                                                          calloutInput);
+                                                                                                                          calloutInput,
+                                                                                                                          new SubOrchestrationOptions(instanceId: subInstanceId));
                 }
             }
 
@@ -257,14 +258,15 @@ namespace Microflow.FlowControl
                     if (HttpCallWithRetries.RetryDelaySeconds > 0)
                     {
                         MicroflowHttpResponse = await MicroflowDurableContext.CallSubOrchestratorAsync<MicroflowHttpResponse>(CallNames.WebhookOrchestrator,
-                                                                                                                                       HttpCallWithRetries,
-                                                                                                                                       new TaskOptions(HttpCallWithRetries.GetRetryOptions()));
+                                                                                                                                        HttpCallWithRetries,
+                                                                                                                                        new SubOrchestrationOptions(new TaskOptions(HttpCallWithRetries.GetRetryOptions()), subInstanceId));
 
                         return;
                     }
 
                     MicroflowHttpResponse = await MicroflowDurableContext.CallSubOrchestratorAsync<MicroflowHttpResponse>(CallNames.WebhookOrchestrator,
-                                                                                                                          HttpCallWithRetries);
+                                                                                                                           HttpCallWithRetries,
+                                                                                                                           new SubOrchestrationOptions(instanceId: subInstanceId));
                 }
                 catch (TaskFailedException fex)
                 {

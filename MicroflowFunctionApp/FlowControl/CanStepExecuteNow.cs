@@ -43,7 +43,7 @@ namespace Microflow.FlowControl
                     }
                     else
                     {
-                        await context.Entities.CallEntityAsync<int>(countId, MicroflowEntityKeys.Add);
+                        await context.Entities.CallEntityAsync(countId, MicroflowEntityKeys.Add);
 
                         canExecuteResult = new CanExecuteResult()
                         {

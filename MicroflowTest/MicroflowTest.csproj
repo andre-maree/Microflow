@@ -6,6 +6,10 @@
 
     <IsPackable>false</IsPackable>
   </PropertyGroup>
+
+  <ItemGroup>
+    <None Include=".slnLaunch.user" />
+  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.9.0" />
     <PackageReference Include="MSTest.TestAdapter" Version="3.3.1" />
@@ -17,13 +21,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\MicroflowFunctionApp\MicroflowApp.csproj" />
     <ProjectReference Include="..\MicroflowSDK\MicroflowSDK.csproj" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <Reference Include="MicroflowApp">
-      <HintPath>..\MicroflowFunctionApp\bin\Debug\net6.0\MicroflowApp.dll</HintPath>
-    </Reference>
   </ItemGroup>
 
 </Project>

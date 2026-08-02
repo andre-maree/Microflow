@@ -43,15 +43,22 @@ namespace MicroflowSDK
 
         public static async Task<bool> UpsertWorkFlow(Microflow workflow, string baseUrl)
         {
-            // Upsert
-            HttpResponseMessage result = await HttpClient.PostAsJsonAsync(baseUrl + "/UpsertWorkflow/", workflow, new JsonSerializerOptions(JsonSerializerDefaults.General));
-
-            if (result.StatusCode == System.Net.HttpStatusCode.OK)
+            try
             {
-                return true;
-            }
+                // Upsert
+                HttpResponseMessage result = await HttpClient.PostAsJsonAsync(baseUrl + "/UpsertWorkflow/", workflow, new JsonSerializerOptions(JsonSerializerDefaults.General));
 
-            return false;
+                if (result.StatusCode == System.Net.HttpStatusCode.OK)
+                {
+                    return true;
+                }
+
+                return false;
+            }
+            catch (HttpRequestException)
+            {
+                return false;
+            }
         }
 
         public static async Task<HttpResponseMessage> QuickInsertAndStartWorkFlow(Microflow workflow, string baseUrl)
@@ -62,7 +69,13 @@ namespace MicroflowSDK
 
         public static async Task<string> WaitForWorkflowCompleted(HttpResponseMessage resp)
         {
-            OrchResult? res = JsonSerializer.Deserialize<OrchResult>(await resp.Content.ReadAsStringAsync());
+            // The Start endpoint returns the orchestration instance id as a plain string
+            // (see MicroflowStartupHelper.StartWorkflow -> OkObjectResult(instanceId)).
+            string instanceId = (await resp.Content.ReadAsStringAsync()).Trim().Trim('"');
+
+            // Build the Durable Functions status webhook uri from the request host.
+            string authority = resp.RequestMessage.RequestUri.GetLeftPart(System.UriPartial.Authority);
+            string statusQueryGetUri = $"{authority}/runtime/webhooks/durabletask/instances/{instanceId}";
 
             string res2result = "";
 
@@ -70,14 +83,14 @@ namespace MicroflowSDK
             {
                 await Task.Delay(2000);
 
-                HttpResponseMessage res2 = await HttpClient.GetAsync(res.statusQueryGetUri);
+                HttpResponseMessage res2 = await HttpClient.GetAsync(statusQueryGetUri);
                 res2result = await res2.Content.ReadAsStringAsync();
 
                 if (res2result.Contains("\"runtimeStatus\":\"Completed\""))
                     break;
             }
 
-            return res.id;
+            return instanceId;
         }
     }
     public class OrchResult

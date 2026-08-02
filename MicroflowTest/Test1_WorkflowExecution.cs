@@ -35,7 +35,7 @@ namespace MicroflowTest
             //string json = JsonSerializer.Serialize(microflow.workflow);
             bool successUpsert = await WorkflowManager.UpsertWorkFlow(microflow.workflow, TestWorkflowHelper.BaseUrl);
 
-            Assert.IsTrue(successUpsert);
+            Assert.IsTrue(successUpsert, $"Could not reach Microflow API at '{TestWorkflowHelper.BaseUrl}'. Ensure the Function App is running.");
 
             // start the upserted Microflow
             HttpResponseMessage startResult = await TestWorkflowHelper.StartMicroflow(microflow, loop, globalKey);
@@ -93,7 +93,7 @@ namespace MicroflowTest
                 // upsert Microflow json
                 bool successUpsert = await WorkflowManager.UpsertWorkFlow(microflow.workflow, TestWorkflowHelper.BaseUrl);
 
-                Assert.IsTrue(successUpsert);
+                Assert.IsTrue(successUpsert, $"Could not reach Microflow API at '{TestWorkflowHelper.BaseUrl}'. Ensure the Function App is running.");
 
                 // start the upserted Microflow
                 HttpResponseMessage startResult = await TestWorkflowHelper.StartMicroflow(microflow, loop, globalKey);

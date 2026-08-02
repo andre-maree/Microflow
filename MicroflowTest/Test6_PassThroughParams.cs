@@ -62,9 +62,15 @@ namespace MicroflowTest
 
             string blobHttpRosponse = await HttpBlobDataManager.GetHttpBlob(false, microflow.workflowName, sortedSteps[0].StepNumber, sortedSteps[0].RunId, sortedSteps[0].SubOrchestrationId);
 
-            Assert.IsTrue(blobHttpRosponse.Equals("{\"success\":\"true\"}\n"));
-
             var arr = sortedSteps[0].PartitionKey.Split("__");
+
+            // The GET callout endpoint (postman-echo.com/get) echoes the request back, so verify the
+            // passed-through parameters are present in the response's "args".
+            Assert.IsTrue(blobHttpRosponse.Contains($"\"WorkflowName\":\"{microflow.workflowName}\""));
+            Assert.IsTrue(blobHttpRosponse.Contains($"\"MainOrchestrationId\":\"{arr[1]}\""));
+            Assert.IsTrue(blobHttpRosponse.Contains($"\"SubOrchestrationId\":\"{sortedSteps[0].SubOrchestrationId}\""));
+            Assert.IsTrue(blobHttpRosponse.Contains($"\"RunId\":\"{sortedSteps[0].RunId}\""));
+            Assert.IsTrue(blobHttpRosponse.Contains($"\"GlobalKey\":\"{sortedSteps[0].GlobalKey}\""));
 
             var s = $"{TestWorkflowHelper.CalloutGETUrl}?WorkflowName={microflow.workflowName}&MainOrchestrationId={arr[1]}&SubOrchestrationId={sortedSteps[0].SubOrchestrationId}&WebhookId=<WebhookId>&RunId={sortedSteps[0].RunId}&StepNumber=1&GlobalKey={sortedSteps[0].GlobalKey}&StepId={stepsList[0].StepId}";
 
@@ -146,7 +152,9 @@ namespace MicroflowTest
                 + input
                 + "\"}"));
             
-            Assert.IsTrue(blobHttpRosponse.Equals("{\"success\":\"true\"}\n"));
+            // The POST callout endpoint (postman-echo.com/post) echoes the request back, so verify the
+            // posted request body (blobHttpRequest) is present in the response.
+            Assert.IsTrue(blobHttpRosponse.Contains(blobHttpRequest));
 
             // Microflow will not replace the querystring with meta data if it is a post
             //Assert.IsTrue(sortedSteps[0].CalloutUrl.Equals("https://reqbin.com/echo/post/json"));

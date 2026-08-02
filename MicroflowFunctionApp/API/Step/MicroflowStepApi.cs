@@ -56,7 +56,7 @@ namespace Microflow.Api.Step
 
             await client.ScheduleNewOrchestrationInstanceAsync(
                 CallNames.RunFromStepsOrchestrator,
-                (workflowRun, steps),
+                new RunFromStepsInput(workflowRun, steps),
                 new StartOrchestrationOptions(workflowRun.OrchestratorInstanceId));
 
             return new OkObjectResult(workflowRun.OrchestratorInstanceId);
@@ -70,7 +70,9 @@ namespace Microflow.Api.Step
         [Function(CallNames.RunFromStepsOrchestrator)]
         public static async Task StartFromSteps([OrchestrationTrigger] TaskOrchestrationContext context)
         {
-            (MicroflowRun workflowRun, List<int> steps) = context.GetInput<(MicroflowRun, List<int>)>();
+            RunFromStepsInput input = context.GetInput<RunFromStepsInput>();
+            MicroflowRun workflowRun = input.WorkflowRun;
+            List<int> steps = input.Steps;
 
             var slog = context.CreateReplaySafeLogger(nameof(MicroflowStepApi));
 
@@ -195,6 +197,28 @@ namespace Microflow.Api.Step
             await step.UpsertStep();
 
             return new OkResult();
+        }
+
+        /// <summary>
+        /// Serializable input for the RunFromStepsOrchestrator orchestration.
+        /// A DTO is used instead of a ValueTuple because the isolated-worker System.Text.Json
+        /// serializer does not serialize ValueTuple fields, causing null values on deserialization.
+        /// </summary>
+        public class RunFromStepsInput
+        {
+            public RunFromStepsInput()
+            {
+            }
+
+            public RunFromStepsInput(MicroflowRun workflowRun, List<int> steps)
+            {
+                WorkflowRun = workflowRun;
+                Steps = steps;
+            }
+
+            public MicroflowRun WorkflowRun { get; set; }
+
+            public List<int> Steps { get; set; }
         }
     }
 }

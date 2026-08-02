@@ -43,6 +43,10 @@ namespace Microflow.Webhooks
                 return new StatusCodeResult((int)HttpStatusCode.NotFound);
             }
 
+            // the WebhookOrchestrator sub-orchestration runs with this instance id and waits
+            // for an external event named after its own instance id (see WebhookOrchestrator)
+            string webhookInstanceId = "callout" + webhookId;
+
             try
             {
                 // no action
@@ -53,7 +57,7 @@ namespace Microflow.Webhooks
                         return new StatusCodeResult((int)HttpStatusCode.NotFound);
                     }
 
-                    await client.RaiseEventAsync(webhookId, webhookId, new MicroflowHttpResponse()
+                    await client.RaiseEventAsync(webhookInstanceId, webhookInstanceId, new MicroflowHttpResponse()
                     {
                         Success = true,
                         HttpResponseStatusCode = 200
@@ -89,7 +93,7 @@ namespace Microflow.Webhooks
                     return new StatusCodeResult((int)HttpStatusCode.NotFound);
                 }
 
-                await client.RaiseEventAsync(webhookId, webhookId, webhookResult);
+                await client.RaiseEventAsync(webhookInstanceId, webhookInstanceId, webhookResult);
 
                 return new StatusCodeResult((int)HttpStatusCode.OK);
             }
@@ -97,7 +101,7 @@ namespace Microflow.Webhooks
             {
                 try
                 {
-                    OrchestrationMetadata statusCheck = await client.GetInstanceAsync("callout" + webhookId);
+                    OrchestrationMetadata statusCheck = await client.GetInstanceAsync(webhookInstanceId);
 
                     if (statusCheck == null)
                     {
